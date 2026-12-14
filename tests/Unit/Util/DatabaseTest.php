@@ -161,6 +161,32 @@ final class DatabaseTest extends TestCase
         }
         PHP;
 
+    public function testIsEmptyMigrationTellsTheMigrationsWithoutSql(): void
+    {
+        $empty = <<<'PHP'
+            final class Version20261214103938 extends AbstractMigration
+            {
+                public function up(Schema $schema): void
+                {
+                    // this up() migration is auto-generated, please modify it to your needs
+                }
+
+                public function down(Schema $schema): void
+                {
+                    // this down() migration is auto-generated, please modify it to your needs
+                }
+            }
+            PHP;
+
+        static::assertTrue(Database::isEmptyMigration($empty));
+        static::assertFalse(Database::isEmptyMigration(str_replace(
+            "    // this up() migration is auto-generated, please modify it to your needs\n",
+            "    \$this->addSql('CREATE TABLE foo (id INT NOT NULL)');\n",
+            $empty,
+        )));
+        static::assertFalse(Database::isEmptyMigration('<?php // not a migration'));
+    }
+
     public function testCheckPluginMigrationAcceptsTheExpectedMigration(): void
     {
         $this->expectNotToPerformAssertions();
