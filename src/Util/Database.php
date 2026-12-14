@@ -118,6 +118,13 @@ final readonly class Database
 
         $path = $created[0];
         $code = fs()->readFile($path);
+
+        if ([] === $forgottenMigrations && self::isEmptyMigration($code)) {
+            // The plugin migrations already created its tables: "--allow-empty-diff" still wrote an empty migration.
+            fs()->remove($path);
+
+            return null;
+        }
         $code = preg_replace(
             '/(function getDescription\(\): string\s*\{\s*return )\'\';/',
             '${1}' . var_export($description, true) . ';',
@@ -161,6 +168,19 @@ final readonly class Database
      *
      * @throws \RuntimeException when the migration is not the expected one
      */
+    /**
+     * Whether up() of the migration runs no SQL, like the one "doctrine:migrations:diff --allow-empty-diff" writes
+     * when the database already matches the mapping.
+     */
+    public static function isEmptyMigration(string $code): bool
+    {
+        if (!preg_match('/function\s+up\s*\(.*?\)\s*:\s*void\s*\{(.*?)\n    \}/s', $code, $matches)) {
+            return false;
+        }
+
+        return !str_contains($matches[1], 'addSql(');
+    }
+
     public static function checkPluginMigration(string $code, array $tables, string $description, array $forgottenMigrations = []): void
     {
         $errors = [];
