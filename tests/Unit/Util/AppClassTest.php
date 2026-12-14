@@ -70,14 +70,43 @@ final class AppClassTest extends TestCase
 
     public function testItGivesTheNamespaceOfAFileOfSrc(): void
     {
-        static::assertSame('App\\Menu\\Admin', AppClass::namespaceOf('src/Menu/Admin/RemoveMenuItemsListener.php'));
-        static::assertSame('App', AppClass::namespaceOf('src/Kernel.php'));
+        $this->filesystem->dumpFile($this->root . '/composer.json', '{"autoload": {"psr-4": {"App\\\\": "src/"}}}');
+
+        static::assertSame('App\\Menu\\Admin', AppClass::namespaceOf($this->app, 'src/Menu/Admin/RemoveMenuItemsListener.php'));
+        static::assertSame('App', AppClass::namespaceOf($this->app, 'src/Kernel.php'));
+    }
+
+    public function testItAssumesTheSyliusStandardNamespaceWithoutComposerJson(): void
+    {
+        static::assertSame('App\\Menu\\Admin', AppClass::namespaceOf($this->app, 'src/Menu/Admin/RemoveMenuItemsListener.php'));
+    }
+
+    public function testItGivesTheNamespaceOfTheMostSpecificPsr4Directory(): void
+    {
+        $this->filesystem->dumpFile($this->root . '/composer.json', (string) json_encode(['autoload' => ['psr-4' => [
+            'Acme\\Shop\\' => './src',
+            'Acme\\Catalog\\' => ['lib/', 'src/Domain/Catalog/'],
+        ]]]));
+
+        static::assertSame('Acme\\Shop\\Admin\\Menu', AppClass::namespaceOf($this->app, 'src/Admin/Menu/RemoveMenuItemsListener.php'));
+        static::assertSame('Acme\\Catalog\\Infrastructure\\Menu', AppClass::namespaceOf($this->app, 'src/Domain/Catalog/Infrastructure/Menu/RemoveMenuItemsListener.php'));
+        static::assertSame('Acme\\Catalog', AppClass::namespaceOf($this->app, 'src/Domain/Catalog/CatalogMenuListener.php'));
+    }
+
+    public function testItRejectsAFileOutsideThePsr4Directories(): void
+    {
+        $this->filesystem->dumpFile($this->root . '/composer.json', '{"autoload": {"psr-4": {"App\\\\": "src/App/"}}}');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('in no PSR-4 directory');
+
+        AppClass::namespaceOf($this->app, 'src/Menu/Admin/RemoveMenuItemsListener.php');
     }
 
     public function testItRejectsAFileOutsideSrc(): void
     {
         $this->expectException(\InvalidArgumentException::class);
 
-        AppClass::namespaceOf('config/bundles.php');
+        AppClass::namespaceOf($this->app, 'config/bundles.php');
     }
 }
