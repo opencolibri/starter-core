@@ -15,6 +15,9 @@ final readonly class ConsoleCommand
     /** Where a command goes when the application has none of its own: the Sylius-Standard layout. */
     public const string DEFAULT_DIRECTORY = 'src/Command';
 
+    /** Where a package keeps the commands it ships, relative to its resources (written in the App\Command namespace). */
+    public const string SHIPPED_DIRECTORY = 'src/Command';
+
     /** What a console command of the application contains. */
     private const array MARKERS = ['#[AsCommand('];
 
@@ -70,6 +73,31 @@ final readonly class ConsoleCommand
         $filesystem->dumpFile($target, $code);
 
         return [$path, true];
+    }
+
+    /**
+     * Installs every command a package ships in the src/Command/ directory of its resources (see install()).
+     *
+     * @return bool whether a command was added or changed
+     */
+    public static function installShipped(App $app, string $resourcesDir): bool
+    {
+        $changed = false;
+
+        foreach (glob($resourcesDir . '/' . self::SHIPPED_DIRECTORY . '/*.php') ?: [] as $source) {
+            [, $installed] = self::install($app, $source);
+            $changed = $installed || $changed;
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Whether this path, relative to the resources of a package, is a command it ships: installShipped() places it.
+     */
+    public static function isShipped(string $relativePath): bool
+    {
+        return str_starts_with(str_replace('\\', '/', $relativePath), self::SHIPPED_DIRECTORY . '/');
     }
 
     private static function inCommandDirectory(string $path): bool

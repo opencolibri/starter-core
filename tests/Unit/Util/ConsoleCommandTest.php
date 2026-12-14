@@ -83,6 +83,29 @@ final class ConsoleCommandTest extends TestCase
         static::assertSame(['src/Shared/Console/AcmeCommand.php', false], ConsoleCommand::install($this->app, $this->root . '/shipped/AcmeCommand.php'));
     }
 
+    public function testItInstallsEveryCommandAPackageShips(): void
+    {
+        $this->filesystem->dumpFile($this->root . '/app/composer.json', '{"autoload": {"psr-4": {"App\\\\": "src/"}}}');
+        $this->filesystem->dumpFile($this->root . '/app/src/Shared/Console/PurgeCommand.php', '<?php #[AsCommand(name: "app:purge")]');
+        $this->filesystem->dumpFile($this->root . '/resources/src/Command/AcmeCommand.php', self::SHIPPED);
+        $this->filesystem->dumpFile($this->root . '/resources/src/Entity/Acme.php', '<?php');
+
+        static::assertTrue(ConsoleCommand::installShipped($this->app, $this->root . '/resources'));
+        static::assertSame(
+            str_replace('namespace App\Command;', 'namespace App\Shared\Console;', self::SHIPPED),
+            file_get_contents($this->root . '/app/src/Shared/Console/AcmeCommand.php'),
+        );
+        static::assertFileDoesNotExist($this->root . '/app/src/Entity/Acme.php');
+        static::assertFalse(ConsoleCommand::installShipped($this->app, $this->root . '/resources'));
+    }
+
+    public function testItTellsTheCommandsAPackageShips(): void
+    {
+        static::assertTrue(ConsoleCommand::isShipped('src/Command/AcmeCommand.php'));
+        static::assertFalse(ConsoleCommand::isShipped('src/Fixture/AcmeFixture.php'));
+        static::assertFalse(ConsoleCommand::isShipped('config/src/Command/acme.yaml'));
+    }
+
     public function testItKeepsTheShippedNamespaceInTheSyliusStandardLayout(): void
     {
         $this->filesystem->dumpFile($this->root . '/app/composer.json', '{"autoload": {"psr-4": {"App\\\\": "src/"}}}');
