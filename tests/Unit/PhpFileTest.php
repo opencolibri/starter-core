@@ -540,6 +540,103 @@ final class PhpFileTest extends TestCase
         static::assertSame($original, file_get_contents($filePath));
     }
 
+    public function testAddedMembersAreSeparatedByABlankLine(): void
+    {
+        $filePath = $this->tempDir . '/App/Order.php';
+        $this->filesystem->dumpFile($filePath, <<<'PHP'
+            <?php
+
+            declare(strict_types=1);
+
+            namespace App\Domain\Order\Entity;
+
+            use Sylius\Component\Core\Model\Order as BaseOrder;
+
+            class Order extends BaseOrder
+            {
+                private ?string $foo = null;
+            }
+
+            PHP);
+
+        (new PhpFile($filePath))
+            ->addInterface('Vendor\\Plugin\\Entity\\OrderInterface')
+            ->addTrait('Vendor\\Plugin\\Entity\\OrderTrait')
+            ->addTrait('Vendor\\Plugin\\Entity\\RecurringOrderTrait')
+            ->addProperty('private ?string $bar = null;')
+            ->addMethod('public function getBar(): ?string { return $this->bar; }')
+            ->save();
+
+        static::assertSame(<<<'PHP'
+            <?php
+
+            declare(strict_types=1);
+
+            namespace App\Domain\Order\Entity;
+
+            use Sylius\Component\Core\Model\Order as BaseOrder;
+            use Vendor\Plugin\Entity\OrderInterface;
+            use Vendor\Plugin\Entity\OrderTrait;
+            use Vendor\Plugin\Entity\RecurringOrderTrait;
+
+            class Order extends BaseOrder implements OrderInterface
+            {
+                use OrderTrait;
+                use RecurringOrderTrait;
+
+                private ?string $foo = null;
+
+                private ?string $bar = null;
+
+                public function getBar(): ?string
+                {
+                    return $this->bar;
+                }
+            }
+
+            PHP, file_get_contents($filePath));
+    }
+
+    public function testRemovingTheOnlyInterfaceKeepsTheBlankLinesOfTheClass(): void
+    {
+        $filePath = $this->tempDir . '/App/Order.php';
+        $original = <<<'PHP'
+            <?php
+
+            declare(strict_types=1);
+
+            namespace App\Domain\Order\Entity;
+
+            use Sylius\Component\Core\Model\Order as BaseOrder;
+
+            class Order extends BaseOrder
+            {
+                private ?string $foo = null;
+
+                public function getFoo(): ?string
+                {
+                    return $this->foo;
+                }
+            }
+
+            PHP;
+        $this->filesystem->dumpFile($filePath, $original);
+
+        (new PhpFile($filePath))
+            ->addInterface('Vendor\\Plugin\\Entity\\OrderInterface')
+            ->addTrait('Vendor\\Plugin\\Entity\\OrderTrait')
+            ->addMethod('public function getBar(): ?string { return null; }')
+            ->save();
+
+        (new PhpFile($filePath))
+            ->removeMethod('getBar')
+            ->removeTrait('Vendor\\Plugin\\Entity\\OrderTrait')
+            ->removeInterface('Vendor\\Plugin\\Entity\\OrderInterface')
+            ->save();
+
+        static::assertSame($original, file_get_contents($filePath));
+    }
+
     private function createFilePath(): string
     {
         $filePath = $this->tempDir . '/App/TestClass.php';

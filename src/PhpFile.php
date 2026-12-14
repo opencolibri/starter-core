@@ -20,10 +20,16 @@ use function Castor\fs;
 
 /**
  * Changes a PHP file through its syntax tree. Saving keeps the formatting of the code left as it was: only the nodes
- * added or changed are printed again.
+ * added or changed are printed again, and the class members it adds are separated by a blank line.
  */
 final class PhpFile
 {
+    /** @internal Marks the Nop statements this class inserts to print a blank line. */
+    public const string BLANK_LINE_ATTRIBUTE = 'phpFileBlankLine';
+
+    /** @internal Printed in place of a blank-line Nop, then removed with its indentation. */
+    public const string BLANK_LINE_TEXT = '__PHP_FILE_BLANK_LINE__';
+
     /** @var array<Node\Stmt> */
     private array $ast;
 
@@ -58,9 +64,37 @@ final class PhpFile
 
     public function save(): void
     {
+        $printer = new class extends Standard {
+            protected function pStmt_Nop(Node\Stmt\Nop $node): string
+            {
+                return true === $node->getAttribute(PhpFile::BLANK_LINE_ATTRIBUTE) ? PhpFile::BLANK_LINE_TEXT : '';
+            }
+        };
+
+        // php-parser cannot empty the implements list in place: it would print the whole class again, dropping the
+        // blank lines between its members. Keep the list for printing, then cut the clause from the class header.
+        $implementsCut = $this->keepEmptiedImplements();
+
+        $code = $printer->printFormatPreserving($this->ast, $this->originalAst, $this->tokens);
+
+        if (null !== $implementsCut) {
+            [$header, $headerWithoutImplements] = $implementsCut;
+            $position = strpos($code, $header);
+
+            if (false !== $position) {
+                $code = substr_replace($code, $headerWithoutImplements, $position, \strlen($header));
+            }
+
+            $class = $this->findClass();
+
+            if (null !== $class) {
+                $class->implements = [];
+            }
+        }
+
         fs()->dumpFile(
             $this->path,
-            (new Standard())->printFormatPreserving($this->ast, $this->originalAst, $this->tokens),
+            preg_replace('/^[ \t]*' . self::BLANK_LINE_TEXT . '$/m', '', $code) ?? $code,
         );
     }
 
@@ -201,7 +235,7 @@ final class PhpFile
             }
         }
 
-        array_unshift($class->stmts, new Node\Stmt\TraitUse([new Node\Name($traitName)]));
+        $this->insertTraitUse($class, new Node\Stmt\TraitUse([new Node\Name($traitName)]));
 
         return $this->addImport($fqcn);
     }
@@ -279,7 +313,7 @@ final class PhpFile
         }
 
         if ($bodyAst[0] instanceof Class_) {
-            $class->stmts[] = $bodyAst[0]->stmts[0];
+            $this->appendMember($class, $bodyAst[0]->stmts[0]);
         }
 
         return $this;
@@ -319,7 +353,7 @@ final class PhpFile
                 continue;
             }
 
-            $class->stmts[] = $classConst;
+            $this->appendMember($class, $classConst);
         }
 
         return $this;
@@ -351,7 +385,7 @@ final class PhpFile
                 continue;
             }
 
-            $class->stmts[] = $property;
+            $this->appendMember($class, $property);
         }
 
         return $this;
@@ -415,7 +449,7 @@ final class PhpFile
                 continue;
             }
 
-            $class->stmts[] = $method;
+            $this->appendMember($class, $method);
         }
 
         return $this;
@@ -598,6 +632,104 @@ final class PhpFile
         }
 
         return $stmts;
+    }
+
+    /**
+     * Adds a member at the end of the class, after a blank line when the class already has members.
+     */
+    private function appendMember(Class_ $class, Node\Stmt $member): void
+    {
+        if ([] !== $class->stmts) {
+            $class->stmts[] = $this->blankLine();
+        }
+
+        $class->stmts[] = $member;
+    }
+
+    /**
+     * Adds a trait use after the ones of the class, or first with a blank line before the other members.
+     */
+    private function insertTraitUse(Class_ $class, Node\Stmt\TraitUse $traitUse): void
+    {
+        $position = null;
+
+        foreach ($class->stmts as $i => $stmt) {
+            if ($stmt instanceof Node\Stmt\TraitUse) {
+                $position = $i + 1;
+            }
+        }
+
+        if (null !== $position) {
+            array_splice($class->stmts, $position, 0, [$traitUse]);
+
+            return;
+        }
+
+        array_unshift($class->stmts, ...([] === $class->stmts ? [$traitUse] : [$traitUse, $this->blankLine()]));
+    }
+
+    /**
+     * When the class had interfaces and has none left, puts them back in the tree for printing.
+     *
+     * @return array{string, string}|null The class header as written, and the same header without the implements clause
+     */
+    private function keepEmptiedImplements(): ?array
+    {
+        $class = $this->findClass();
+        $originalClass = (new NodeFinder())->findFirstInstanceOf($this->originalAst, Class_::class);
+
+        if (null === $class || !$originalClass instanceof Class_ || [] !== $class->implements || [] === $originalClass->implements) {
+            return null;
+        }
+
+        $implementsStart = $originalClass->implements[0]->getStartTokenPos();
+        $implementsEnd = $originalClass->implements[\count($originalClass->implements) - 1]->getEndTokenPos();
+        $classKeyword = $implementsStart;
+
+        while ($classKeyword > 0 && \T_CLASS !== $this->tokens[$classKeyword]->id) {
+            --$classKeyword;
+        }
+
+        $clauseStart = $implementsStart - 1;
+
+        while ($clauseStart > $classKeyword && \T_IMPLEMENTS !== $this->tokens[$clauseStart]->id) {
+            --$clauseStart;
+        }
+
+        while ($clauseStart > $classKeyword && \T_WHITESPACE === $this->tokens[$clauseStart - 1]->id) {
+            --$clauseStart;
+        }
+
+        $class->implements = array_map(
+            static function (Node\Name $name): Node\Name {
+                $clone = clone $name;
+                $clone->setAttribute('origNode', $name);
+
+                return $clone;
+            },
+            $originalClass->implements,
+        );
+
+        return [
+            $this->tokenCode($classKeyword, $implementsEnd),
+            $this->tokenCode($classKeyword, $clauseStart - 1),
+        ];
+    }
+
+    private function tokenCode(int $from, int $to): string
+    {
+        $code = '';
+
+        for ($i = $from; $i <= $to; ++$i) {
+            $code .= $this->tokens[$i]->text;
+        }
+
+        return $code;
+    }
+
+    private function blankLine(): Node\Stmt\Nop
+    {
+        return new Node\Stmt\Nop([self::BLANK_LINE_ATTRIBUTE => true]);
     }
 
     private function findClass(): ?Class_
