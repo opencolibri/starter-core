@@ -119,13 +119,6 @@ final readonly class Database
 
         $path = $created[0];
         $code = fs()->readFile($path);
-
-        if ([] === $forgottenMigrations && self::isEmptyMigration($code)) {
-            // The plugin migrations already created its tables: "--allow-empty-diff" still wrote an empty migration.
-            fs()->remove($path);
-
-            return null;
-        }
         $code = preg_replace(
             '/(function getDescription\(\): string\s*\{\s*return )\'\';/',
             '${1}' . var_export($description, true) . ';',
@@ -133,6 +126,14 @@ final readonly class Database
             1,
         ) ?? $code;
         $code = self::skipWhenNothingToDrop(self::dropTablesLast(self::keepSequencesOf($tables, $code)), $description);
+
+        if ([] === $forgottenMigrations && self::isEmptyMigration($code)) {
+            // The plugin migrations already created its tables: "--allow-empty-diff" still wrote a migration, empty
+            // once the sequences of the other tables (PostgreSQL) are left out.
+            fs()->remove($path);
+
+            return null;
+        }
 
         if ([] !== $forgottenMigrations) {
             [$table, $column] = self::migrationsStorage($app);
