@@ -637,6 +637,84 @@ final class PhpFileTest extends TestCase
         static::assertSame($original, file_get_contents($filePath));
     }
 
+    public function testInterfacesAndTraitsWithTheSameShortNameAsAnotherAreAliased(): void
+    {
+        $filePath = $this->tempDir . '/App/Product.php';
+        $original = <<<'PHP'
+            <?php
+
+            declare(strict_types=1);
+
+            namespace App\Entity\Product;
+
+            use Sylius\Component\Core\Model\Product as BaseProduct;
+            use Sylius\MolliePlugin\Entity\ProductInterface;
+            use Sylius\MolliePlugin\Entity\ProductTrait;
+
+            class Product extends BaseProduct implements ProductInterface
+            {
+                use ProductTrait;
+            }
+
+            PHP;
+        $this->filesystem->dumpFile($filePath, $original);
+
+        (new PhpFile($filePath))
+            ->addInterface('Sylius\\ProductBundlePlugin\\Entity\\ProductInterface')
+            ->addTrait('Sylius\\ProductBundlePlugin\\Entity\\ProductTrait')
+            ->save();
+
+        $saved = file_get_contents($filePath);
+
+        static::assertIsString($saved);
+        static::assertStringContainsString('use Sylius\\ProductBundlePlugin\\Entity\\ProductInterface as ProductBundleProductInterface;', $saved);
+        static::assertStringContainsString('use Sylius\\ProductBundlePlugin\\Entity\\ProductTrait as ProductBundleProductTrait;', $saved);
+        static::assertStringContainsString('class Product extends BaseProduct implements ProductInterface, ProductBundleProductInterface', $saved);
+        static::assertStringContainsString('use ProductBundleProductTrait;', $saved);
+
+        // Added again: already there under its alias.
+        (new PhpFile($filePath))
+            ->addInterface('Sylius\\ProductBundlePlugin\\Entity\\ProductInterface')
+            ->addTrait('Sylius\\ProductBundlePlugin\\Entity\\ProductTrait')
+            ->save();
+
+        static::assertSame($saved, file_get_contents($filePath));
+
+        (new PhpFile($filePath))
+            ->removeTrait('Sylius\\ProductBundlePlugin\\Entity\\ProductTrait')
+            ->removeInterface('Sylius\\ProductBundlePlugin\\Entity\\ProductInterface')
+            ->save();
+
+        static::assertSame($original, file_get_contents($filePath));
+    }
+
+    public function testRemovingAnInterfaceLeavesTheOneWithTheSameShortName(): void
+    {
+        $filePath = $this->tempDir . '/App/Product.php';
+        $original = <<<'PHP'
+            <?php
+
+            declare(strict_types=1);
+
+            namespace App\Entity\Product;
+
+            use Sylius\Component\Core\Model\Product as BaseProduct;
+            use Sylius\MolliePlugin\Entity\ProductInterface;
+
+            class Product extends BaseProduct implements ProductInterface
+            {
+            }
+
+            PHP;
+        $this->filesystem->dumpFile($filePath, $original);
+
+        (new PhpFile($filePath))
+            ->removeInterface('Sylius\\ProductBundlePlugin\\Entity\\ProductInterface')
+            ->save();
+
+        static::assertSame($original, file_get_contents($filePath));
+    }
+
     private function createFilePath(): string
     {
         $filePath = $this->tempDir . '/App/TestClass.php';

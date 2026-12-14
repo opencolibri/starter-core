@@ -174,8 +174,6 @@ final class PhpFile
 
     public function addInterface(string $fqcn): static
     {
-        $interfaceName = basename(str_replace('\\', '/', $fqcn));
-
         $class = $this->findClass();
 
         if (null === $class) {
@@ -183,20 +181,19 @@ final class PhpFile
         }
 
         foreach ($class->implements as $impl) {
-            if ($impl->toString() === $interfaceName) {
+            if ($this->resolveName($impl) === $fqcn) {
                 return $this;
             }
         }
 
+        $interfaceName = $this->referenceName($class, $fqcn);
         $class->implements[] = new Node\Name($interfaceName);
 
-        return $this->addImport($fqcn);
+        return $this->addImport($fqcn, $this->aliasOf($fqcn, $interfaceName));
     }
 
     public function removeInterface(string $fqcn): static
     {
-        $interfaceName = basename(str_replace('\\', '/', $fqcn));
-
         $class = $this->findClass();
 
         if (null === $class) {
@@ -204,7 +201,7 @@ final class PhpFile
         }
 
         foreach ($class->implements as $i => $impl) {
-            if ($impl->toString() === $interfaceName) {
+            if ($this->resolveName($impl) === $fqcn) {
                 unset($class->implements[$i]);
                 $class->implements = array_values($class->implements);
 
@@ -217,8 +214,6 @@ final class PhpFile
 
     public function addTrait(string $fqcn): static
     {
-        $traitName = basename(str_replace('\\', '/', $fqcn));
-
         $class = $this->findClass();
 
         if (null === $class) {
@@ -228,22 +223,22 @@ final class PhpFile
         foreach ($class->stmts as $stmt) {
             if ($stmt instanceof Node\Stmt\TraitUse) {
                 foreach ($stmt->traits as $trait) {
-                    if ($trait->toString() === $traitName) {
+                    if ($this->resolveName($trait) === $fqcn) {
                         return $this;
                     }
                 }
             }
         }
 
+        $traitName = $this->referenceName($class, $fqcn);
+
         $this->insertTraitUse($class, new Node\Stmt\TraitUse([new Node\Name($traitName)]));
 
-        return $this->addImport($fqcn);
+        return $this->addImport($fqcn, $this->aliasOf($fqcn, $traitName));
     }
 
     public function removeTrait(string $fqcn): static
     {
-        $traitName = basename(str_replace('\\', '/', $fqcn));
-
         $class = $this->findClass();
 
         if (null === $class) {
@@ -253,7 +248,7 @@ final class PhpFile
         foreach ($class->stmts as $i => $stmt) {
             if ($stmt instanceof Node\Stmt\TraitUse) {
                 foreach ($stmt->traits as $j => $trait) {
-                    if ($trait->toString() === $traitName) {
+                    if ($this->resolveName($trait) === $fqcn) {
                         unset($stmt->traits[$j]);
                         $stmt->traits = array_values($stmt->traits);
 
@@ -752,6 +747,94 @@ final class PhpFile
         $traverser->traverse($this->ast);
 
         return $visitor->classNode;
+    }
+
+    /**
+     * @return array<string, string> the classes the file imports, by the name it gives them
+     */
+    private function imports(): array
+    {
+        $namespace = $this->findNamespace();
+        $imports = [];
+
+        foreach (null !== $namespace ? $namespace->stmts : $this->ast as $stmt) {
+            if ($stmt instanceof Use_ && Use_::TYPE_NORMAL === $stmt->type) {
+                foreach ($stmt->uses as $use) {
+                    $imports[strtolower($use->getAlias()->toString())] = $use->name->toString();
+                }
+            }
+        }
+
+        return $imports;
+    }
+
+    /**
+     * The class a name of the file refers to, through the imports and the namespace.
+     */
+    private function resolveName(Node\Name $name): string
+    {
+        if ($name->isFullyQualified()) {
+            return $name->toString();
+        }
+
+        $imports = $this->imports();
+        $first = strtolower($name->getFirst());
+
+        if (isset($imports[$first])) {
+            return $imports[$first] . (1 === \count($name->getParts()) ? '' : '\\' . $name->slice(1)?->toString());
+        }
+
+        $namespace = $this->findNamespace()?->name?->toString();
+
+        return null !== $namespace ? $namespace . '\\' . $name->toString() : $name->toString();
+    }
+
+    /**
+     * The name the class gets in the file: the one it is imported with, its own short name when the file does not use
+     * it for another class, or else an alias prefixed with its package ("Sylius\ProductBundlePlugin\Entity\ProductInterface"
+     * becomes "ProductBundleProductInterface" when the file imports another "ProductInterface").
+     */
+    private function referenceName(Class_ $class, string $fqcn): string
+    {
+        foreach ($this->findNamespace()?->stmts ?? $this->ast as $stmt) {
+            if ($stmt instanceof Use_ && Use_::TYPE_NORMAL === $stmt->type) {
+                foreach ($stmt->uses as $use) {
+                    if ($use->name->toString() === $fqcn) {
+                        return $use->getAlias()->toString();
+                    }
+                }
+            }
+        }
+
+        $imports = $this->imports();
+
+        $parts = explode('\\', $fqcn);
+        $shortName = end($parts);
+        $taken = static fn(string $name): bool => isset($imports[strtolower($name)])
+            || strtolower($name) === strtolower((string) $class->name?->toString());
+
+        if (!$taken($shortName)) {
+            return $shortName;
+        }
+
+        $prefix = preg_replace('/Plugin$/', '', $parts[1] ?? $parts[0]) ?? '';
+        $alias = $prefix . $shortName;
+
+        for ($i = 2; $taken($alias); ++$i) {
+            $alias = $prefix . $shortName . $i;
+        }
+
+        return $alias;
+    }
+
+    /**
+     * The alias of the import of a class referred to by this name, or null when the name is its own short name.
+     */
+    private function aliasOf(string $fqcn, string $name): ?string
+    {
+        $parts = explode('\\', $fqcn);
+
+        return end($parts) === $name ? null : $name;
     }
 
     private function findNamespace(): ?Node\Stmt\Namespace_
