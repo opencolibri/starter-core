@@ -6,6 +6,8 @@ namespace OpenColibri\Starter\Core\Service;
 
 use Castor\Attribute\AsRawTokens;
 use Castor\Attribute\AsTask;
+use Castor\Context;
+use Castor\Docker\Service\Builder\ComposeBuilder;
 use Castor\Docker\Service\MariaDBService;
 use Castor\Docker\Service\MySQLService;
 use Castor\Docker\Service\PhpMode;
@@ -32,6 +34,22 @@ class SyliusService extends SymfonyService
         $this->addExtension('exif');
         // The VIES client of the EU VAT plugin.
         $this->addExtension('soap');
+    }
+
+    /**
+     * Composer and Symfony Flex call the GitHub API from the builder container: unauthenticated, they share the
+     * 60 requests/hour of the IP (exhausted quickly on CI runners). COMPOSER_AUTH passes through from the host when
+     * set (the workflow token on CI), and only to the builder: the web container would show it in the profiler.
+     */
+    public function updateCompose(Context $context, ComposeBuilder $builder): ComposeBuilder
+    {
+        $builder = parent::updateCompose($context, $builder);
+
+        if ($this->getBuilderServiceName() !== $this->name) {
+            $builder->service($this->getBuilderServiceName())->environment('COMPOSER_AUTH');
+        }
+
+        return $builder;
     }
 
     public function getTasks(): iterable
